@@ -1,0 +1,282 @@
+name: authentik
+tags:
+- user
+description: Open-source identity provider and single sign-on server offering SAML, OAuth2/OIDC, LDAP, RADIUS and SCIM authentication flows.
+schema_version: 1
+version: "{{ version }}"
+api_version: v1
+requirements:
+  core:
+    from_version: 0.6.8
+  dbaas:
+    from_version: 2.2.4
+  ecosystem_realm:
+    from_version: 0.6.8
+imports:
+  var_default_cores:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_cores
+  var_default_ram:
+    element: $core
+    kind: resource
+    link: $core.vs.variables.$default_ram
+  pg18:
+    element: $dbaas
+    kind: resource
+    link: $dbaas.types.postgres.versions.$pg18
+  core_lb:
+    element: $core
+    kind: resource
+    link: $core.network.lb.$core_lb
+  var_realm_ingress_ipv4:
+    element: $ecosystem_realm
+    link: $core.vs.variables.$realm_ingress_ipv4
+    kind: resource
+resources:
+  $core.compute.nodes:
+    authentik_node:
+      name: authentik
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cores: $authentik.imports.$var_default_cores:value
+      ram: $authentik.imports.$var_default_ram:value
+      disk_spec:
+        kind: disks
+        disks:
+        - size: 16
+          image: "{{ images.authentik }}"
+          label: root
+        - size: $core.vs.variables.$authentik_data_disk_size:value
+          label: data
+  $core.vs.variables:
+    authentik_realm_ingress_ipv4:
+      name: authentik_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    authentik_realm_public_scheme:
+      name: authentik_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+    authentik_realm_public_record:
+      name: authentik_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+      tags:
+      - user
+    authentik_data_disk_size:
+      name: authentik_data_disk_size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      setter:
+        kind: selector
+        selector_strategy: latest
+  $core.vs.values:
+    authentik_realm_ingress_ipv4:
+      name: authentik_realm_ingress_ipv4
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$authentik_realm_ingress_ipv4:uuid
+      value: $authentik.imports.$var_realm_ingress_ipv4:value
+    authentik_realm_public_scheme:
+      name: authentik_realm_public_scheme
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$authentik_realm_public_scheme:uuid
+      value: https
+    authentik_realm_public_record:
+      name: authentik_realm_public_record
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      variable: $core.vs.variables.$authentik_realm_public_record:uuid
+      value: authentik
+    authentik_data_disk_size:
+      name: authentik data disk size
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      value: 10
+      variable: $core.vs.variables.$authentik_data_disk_size:uuid
+  $core.config.configs:
+    authentik_env:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      path: /etc/authentik/authentik.env
+      target:
+        kind: node
+        node: $core.compute.nodes.$authentik_node:uuid
+      owner: root
+      group: app
+      mode: '0640'
+      on_change:
+        kind: shell
+        command: systemctl restart 'exordos_srv_authentik-*'
+      body:
+        kind: text
+        content: |
+          f"
+          # External domain for the authentik admin UI and API; the realm publishes the app over HTTPS.
+          # domain: the deployer's own domain - none yet; the address the realm publishes the application at is EXORDOS_PUBLIC_URL.
+          # Log verbosity (debug, info, warning, error).
+          AUTHENTIK_LOG_LEVEL=info
+          # HTTP listen address of the server (reverse-proxied to gunicorn).
+          AUTHENTIK_LISTEN__HTTP='[::]:9000'
+          # Domain set on authentik session cookies; left unset - the
+          # single-tenant default puts the cookie on the realm's host.
+          # HTTPS listen address; self-signed unless certificates are placed in the cert directory.
+          AUTHENTIK_LISTEN__HTTPS='[::]:9443'
+          # Public base URL of the instance: the realm's public address.
+          AUTHENTIK_WEB__BASE_URL='{$core.vs.variables.$authentik_realm_public_scheme:value}://{$core.dns.domains.records.$authentik_dns:full_name}'
+          # Directory (relative to the app root) holding shipped and custom blueprints loaded at startup.
+          AUTHENTIK_BLUEPRINTS_DIR=blueprints
+          # Directory for prometheus_client multiprocess metric files; created on first boot.
+          PROMETHEUS_MULTIPROC_DIR=/var/lib/app/prometheus
+          # Email for the initial 'akadmin' superuser; left unset - the
+          # generated bootstrap password below creates akadmin.
+          # Local file storage path for media and reports when the file backend is used.
+          AUTHENTIK_STORAGE__FILE__PATH=/data
+          # Switched off (the plan's dependencies): SMTP email server.
+          # AUTHENTIK_EMAIL__HOST: left unset - off without it.
+          # Switched off (the plan's dependencies): S3-compatible object storage.
+          AUTHENTIK_STORAGE__BACKEND=file
+          # Switched off (the plan's dependencies): MaxMind GeoLite2 GeoIP databases.
+          # AUTHENTIK_EVENTS__CONTEXT_PROCESSORS__GEOIP: left unset - off without it.
+          # AUTHENTIK_EVENTS__CONTEXT_PROCESSORS__ASN: left unset - off without it.
+          # Switched off (the plan's dependencies): Sentry error reporting.
+          AUTHENTIK_ERROR_REPORTING__ENABLED=false
+          # Switched off (the plan's dependencies): Update check and startup analytics to goauthentik.io.
+          AUTHENTIK_DISABLE_UPDATE_CHECK=true
+          AUTHENTIK_DISABLE_STARTUP_ANALYTICS=true
+          AUTHENTIK_POSTGRESQL__HOST='{$dbaas.types.postgres.instances.$authentik_postgres:join(ipsv4)}'
+          AUTHENTIK_POSTGRESQL__NAME='{$dbaas.types.postgres.instances.$authentik_postgres.databases.$authentik_postgres_db:name}'
+          AUTHENTIK_POSTGRESQL__PORT='5432'
+          AUTHENTIK_POSTGRESQL__USER='{$dbaas.types.postgres.instances.$authentik_postgres.users.$authentik_postgres_user:name}'
+          AUTHENTIK_POSTGRESQL__PASSWORD='{$core.secret.passwords.$authentik_postgres_password:value}'
+          AUTHENTIK_SECRET_KEY='{$core.secret.passwords.$authentik_secret_authentik_secret_key:value}'
+          AUTHENTIK_BOOTSTRAP_PASSWORD='{$core.secret.passwords.$authentik_secret_authentik_bootstrap_password:value}'
+          # The address users open the application at, as the realm publishes it: its base URL, allowed hosts and origins.
+          EXORDOS_PUBLIC_URL='{$core.vs.variables.$authentik_realm_public_scheme:value}://{$core.dns.domains.records.$authentik_dns:full_name}'
+          "
+  $core.em.services:
+    authentik_server:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: authentik-server
+      path: /usr/local/libexec/elementizer/authentik/run.sh . ./bin/authentik server
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$authentik_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+    authentik_worker:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: authentik-worker
+      path: /usr/local/libexec/elementizer/authentik/run.sh . ./bin/authentik worker
+      user: app
+      target:
+        kind: node
+        node: $core.compute.nodes.$authentik_node:uuid
+      service_type:
+        kind: simple
+        count: 1
+      target_status: enabled
+  $authentik.imports.$core_lb.backend_pools:
+    authentik_ui_pool:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $authentik.imports.$core_lb:uuid
+      endpoints:
+      - kind: host
+        host: $core.compute.nodes.$authentik_node:default_network:ipv4
+        port: 9000
+        weight: 1
+  $core.dns.domains.records:
+    authentik_dns:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      domain: b8617d7e-7ad0-4bd3-9cf4-4ee2b7a886b8
+      type: A
+      record:
+        kind: A
+        name: $core.vs.variables.$authentik_realm_public_record:value
+        address: $core.vs.variables.$authentik_realm_ingress_ipv4:value
+  $authentik.imports.$core_lb.vhosts:
+    authentik_http:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $authentik.imports.$core_lb:uuid
+      domains:
+      - $core.dns.domains.records.$authentik_dns:full_name
+      protocol: http
+      port: 80
+  $core.network.lb.$core_lb.vhosts.$authentik_http.routes:
+    authentik_ui_route:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      parent: $core.network.lb.$core_lb.vhosts.$authentik_http:uuid
+      condition:
+        kind: prefix
+        value: /
+        allowed_ips:
+        - 0.0.0.0/0
+        actions:
+        - kind: backend
+          pool: $core.network.lb.$core_lb.backend_pools.$authentik_ui_pool:uuid
+          protocol:
+            kind: http
+        modifiers:
+        - kind: auto_header
+          headers:
+          - Host
+          - X-Forwarded-For
+          - X-Forwarded-Port
+          - X-Forwarded-Proto
+          - X-Forwarded-Prefix
+  $core.secret.passwords:
+    authentik_postgres_password:
+      name: authentik_postgres_password
+      description: authentik database password
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    authentik_secret_authentik_secret_key:
+      name: authentik_secret_authentik_secret_key
+      description: authentik AUTHENTIK_SECRET_KEY
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+    authentik_secret_authentik_bootstrap_password:
+      name: authentik_secret_authentik_bootstrap_password
+      description: authentik AUTHENTIK_BOOTSTRAP_PASSWORD
+      constructor:
+        kind: plain
+      method: AUTO_HEX
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+  $dbaas.types.postgres.instances:
+    authentik_postgres:
+      name: authentik-postgres
+      nodes_number: 1
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      cpu: 1
+      ram: 1024
+      disk_size: 15
+      version: $authentik.imports.$pg18:uuid
+  $dbaas.types.postgres.instances.$authentik_postgres.users:
+    authentik_postgres_user:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: authentik_postgres_user
+      password: $core.secret.passwords.$authentik_postgres_password:value
+      instance: $dbaas.types.postgres.instances.$authentik_postgres:uuid
+  $dbaas.types.postgres.instances.$authentik_postgres.databases:
+    authentik_postgres_db:
+      project_id: 12345678-c625-4fee-81d5-f691897b8142
+      name: authentik_postgres_db
+      owner: $dbaas.types.postgres.instances.$authentik_postgres.users.$authentik_postgres_user:uuid
+      instance: $dbaas.types.postgres.instances.$authentik_postgres:uuid
+exports:
+  var_authentik_realm_ingress_ipv4:
+    link: $core.vs.variables.$authentik_realm_ingress_ipv4
+  var_authentik_realm_public_scheme:
+    link: $core.vs.variables.$authentik_realm_public_scheme
+  var_authentik_realm_public_record:
+    link: $core.vs.variables.$authentik_realm_public_record
+  elementizer_publication_pool_authentik_ui_pool:
+    link: $core.network.lb.$core_lb.backend_pools.$authentik_ui_pool

@@ -1,0 +1,476 @@
+{
+  "format": 1,
+  "element_name": "authentik",
+  "element_version": "2026.8.7",
+  "plan": {
+    "element_description": "Open-source identity provider and single sign-on server offering SAML, OAuth2/OIDC, LDAP, RADIUS and SCIM authentication flows.",
+    "source_path": ".",
+    "variables": {
+      "domain": {
+        "secret": false,
+        "default": null,
+        "description": "External domain for the authentik admin UI and API; the realm publishes the app over HTTPS."
+      },
+      "AUTHENTIK_LOG_LEVEL": {
+        "secret": false,
+        "default": "info",
+        "description": "Log verbosity (debug, info, warning, error)."
+      },
+      "AUTHENTIK_SECRET_KEY": {
+        "secret": true,
+        "default": null,
+        "description": "Signing and encryption key; a fresh one is generated per deployment."
+      },
+      "AUTHENTIK_LISTEN__HTTP": {
+        "secret": false,
+        "default": "[::]:9000",
+        "description": "HTTP listen address of the server (reverse-proxied to gunicorn)."
+      },
+      "AUTHENTIK_COOKIE_DOMAIN": {
+        "secret": false,
+        "default": null,
+        "description": "Domain set on authentik session cookies; leave empty for the single-tenant default."
+      },
+      "AUTHENTIK_LISTEN__HTTPS": {
+        "secret": false,
+        "default": "[::]:9443",
+        "description": "HTTPS listen address; self-signed unless certificates are placed in the cert directory."
+      },
+      "AUTHENTIK_WEB__BASE_URL": {
+        "secret": false,
+        "default": null,
+        "description": "Public base URL of the instance; set to the realm's public address (EXORDOS_PUBLIC_URL)."
+      },
+      "AUTHENTIK_BLUEPRINTS_DIR": {
+        "secret": false,
+        "default": "blueprints",
+        "description": "Directory (relative to the app root) holding shipped and custom blueprints loaded at startup."
+      },
+      "PROMETHEUS_MULTIPROC_DIR": {
+        "secret": false,
+        "default": "/var/lib/app/prometheus",
+        "description": "Directory for prometheus_client multiprocess metric files; created on first boot."
+      },
+      "AUTHENTIK_BOOTSTRAP_EMAIL": {
+        "secret": false,
+        "default": null,
+        "description": "Email for the initial 'akadmin' superuser when bootstrapping non-interactively."
+      },
+      "AUTHENTIK_BOOTSTRAP_PASSWORD": {
+        "secret": true,
+        "default": null,
+        "description": "Optional password for the initial 'akadmin' superuser; if unset, complete first-run setup in the browser."
+      },
+      "AUTHENTIK_STORAGE__FILE__PATH": {
+        "secret": false,
+        "default": "/data",
+        "description": "Local file storage path for media and reports when the file backend is used."
+      }
+    },
+    "dependencies": [
+      {
+        "env": {
+          "AUTHENTIK_POSTGRESQL__HOST": "host",
+          "AUTHENTIK_POSTGRESQL__NAME": "database",
+          "AUTHENTIK_POSTGRESQL__PORT": "port",
+          "AUTHENTIK_POSTGRESQL__USER": "user",
+          "AUTHENTIK_POSTGRESQL__PASSWORD": "password"
+        },
+        "need": "PostgreSQL database",
+        "note": "Backs the app DB, the cache (django-postgres-cache), the channels layer and the dramatiq broker/scheduler; client is psycopg 3 (and Go pgx in the Rust server). No Redis is used in this version.",
+        "class": "database",
+        "disable": [],
+        "element": "dbaas",
+        "fallback": "",
+        "provides": "postgres",
+        "required": true,
+        "satisfied_by": "catalog"
+      },
+      {
+        "env": {},
+        "need": "SMTP email server",
+        "note": "Outbound email for password resets and notifications; off unless an SMTP host is configured.",
+        "class": "email",
+        "disable": [
+          {
+            "name": "AUTHENTIK_EMAIL__HOST",
+            "when": "run",
+            "value": null
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "S3-compatible object storage",
+        "note": "Optional media/reports storage; defaults to the local file backend.",
+        "class": "storage",
+        "disable": [
+          {
+            "name": "AUTHENTIK_STORAGE__BACKEND",
+            "when": "run",
+            "value": "file"
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "MaxMind GeoLite2 GeoIP databases",
+        "note": "Enriches login events with city/ASN; off without the .mmdb files.",
+        "class": "other",
+        "disable": [
+          {
+            "name": "AUTHENTIK_EVENTS__CONTEXT_PROCESSORS__GEOIP",
+            "when": "run",
+            "value": null
+          },
+          {
+            "name": "AUTHENTIK_EVENTS__CONTEXT_PROCESSORS__ASN",
+            "when": "run",
+            "value": null
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "Sentry error reporting",
+        "note": "Crash reporting to the vendor's Sentry; off by default.",
+        "class": "telemetry",
+        "disable": [
+          {
+            "name": "AUTHENTIK_ERROR_REPORTING__ENABLED",
+            "when": "run",
+            "value": "false"
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      },
+      {
+        "env": {},
+        "need": "Update check and startup analytics to goauthentik.io",
+        "note": "Boot pageview and version update check to the vendor; disabled.",
+        "class": "telemetry",
+        "disable": [
+          {
+            "name": "AUTHENTIK_DISABLE_UPDATE_CHECK",
+            "when": "run",
+            "value": "true"
+          },
+          {
+            "name": "AUTHENTIK_DISABLE_STARTUP_ANALYTICS",
+            "when": "run",
+            "value": "true"
+          }
+        ],
+        "element": "",
+        "fallback": "",
+        "provides": "",
+        "required": false,
+        "satisfied_by": "disabled"
+      }
+    ],
+    "services": [
+      {
+        "name": "server",
+        "root": false,
+        "ports": [
+          9000
+        ],
+        "command": "./bin/authentik server",
+        "ui_port": 9000,
+        "workdir": ".",
+        "root_reason": ""
+      },
+      {
+        "name": "worker",
+        "root": false,
+        "ports": [],
+        "command": "./bin/authentik worker",
+        "ui_port": null,
+        "workdir": ".",
+        "root_reason": ""
+      }
+    ],
+    "setup": {
+      "guides": [
+        "python",
+        "rust",
+        "node",
+        "django"
+      ],
+      "runtime": "python3.14",
+      "state_dirs": [
+        {
+          "path": "/data",
+          "what": "Local file storage: media uploads and generated reports",
+          "owner": ""
+        },
+        {
+          "path": "/certs",
+          "what": "TLS certificates discovered and served by the server",
+          "owner": ""
+        },
+        {
+          "path": "/templates",
+          "what": "Custom email and UI template overrides",
+          "owner": ""
+        }
+      ],
+      "static_root": "",
+      "build_runtimes": [
+        "rust1.97.1",
+        "node26"
+      ],
+      "data_disk_size": 10,
+      "system_packages": [
+        "cmake",
+        "clang",
+        "golang",
+        "libpq-dev",
+        "libffi-dev",
+        "libxml2-dev",
+        "libxslt1-dev",
+        "libxmlsec1-dev",
+        "libltdl-dev",
+        "zlib1g-dev",
+        "libkrb5-dev",
+        "libclang-dev",
+        "libmaxminddb0",
+        "libgssapi-krb5-2"
+      ],
+      "install_commands": [
+        "pnpm --dir web install --frozen-lockfile && pnpm --dir web run build && pnpm --dir web run build:sfe",
+        "AWS_LC_FIPS_SYS_CC=clang cargo build --package authentik --no-default-features --features core --locked --release && mkdir -p bin && cp target/release/authentik bin/authentik && rm -rf target",
+        "UV_NO_BINARY_PACKAGE=\"cryptography lxml python-kadmin-rs xmlsec\" uv sync --locked --no-install-project --no-dev"
+      ],
+      "migrate_commands": [
+        "mkdir -p \"$PROMETHEUS_MULTIPROC_DIR\"",
+        "python -m lifecycle.wait_for_db"
+      ]
+    }
+  },
+  "fingerprint": {
+    "files": {
+      ".github/actions/setup/compose.yml": "eb281a98ae1a553b243ee2981c34d8b2dc78eb0c48dbf24427e5b2392837f9a7",
+      ".github/workflows/_reusable-container-build-single.yml": "432002518f8edcc337e560a2a2b15460371ea0c4078e218241be3b0ffa931422",
+      ".github/workflows/_reusable-container-build.yml": "5c54c970d6041d3b65df562b48d3a8e841282b088a44335b25f7232304f27f8e",
+      ".github/workflows/ci-api-docs.yml": "7cd31af4032939c62782406971da9f38ad6020596ecefceadba7948430c3b274",
+      ".github/workflows/ci-aws-cfn.yml": "5d9e9fe608897a8b8707232456c2c39db55db8fef105121594b6f7b0ca9fd7e9",
+      ".github/workflows/ci-docs-source.yml": "eb9c6ed3ca24aec658d2c117f486b426fd7a6664f2885ace18f642a94be3c6aa",
+      ".github/workflows/ci-docs.yml": "d35803bd76eef416fbfa13b5cfdf56a8f939b972ac6ccd48aa8c912e3fbcdfce",
+      ".github/workflows/ci-main-daily.yml": "8b6d83a403794d86e547d6d44f11cc4745e81211bcc6aa314b2dae858888f3ed",
+      ".github/workflows/ci-main.yml": "bf169c8783cb8bac756a76fc5191f1c3448e6bca5b46f89a8881fb0831977b3a",
+      ".github/workflows/ci-outpost.yml": "f94e5257589c0dabcca08183028e7f223047c0c61dc7580c0963b2202cd01fc7",
+      ".github/workflows/ci-web.yml": "f48deaed851dbe0e2072d2faf64ac72718455cf7f0e692d8d2316e9878ade54a",
+      ".github/workflows/gen-image-compress.yml": "646fefd9ab75478b405dca5f89255d03ab3c09301583b9f395ed20cef30f6290",
+      ".github/workflows/gen-update-webauthn-mds.yml": "b74f51d5227aa94107d279c7a13f60d48f898d3e19a29c00bb2016e5ece42a0a",
+      ".github/workflows/gh-gha-cache-cleanup.yml": "4660ffeac5f6fdd912e867ca892708517f6e50ffad4d1e02abfc6ed674b81109",
+      ".github/workflows/gh-ghcr-retention.yml": "69e6a2885302b5cf0dd9c143afa280dcdc7976687b30312a72a837250cc1f380",
+      ".github/workflows/packages-npm-publish.yml": "078410ecf37c6a42e0ffdf50fc3def358502cf8615e7ef11906f04cd279e5529",
+      ".github/workflows/qa-codeql.yml": "26d0d616a10dc96e1e6f90f379f038c6a5ba56ebf158111ad373c828dc072d3d",
+      ".github/workflows/qa-dependency-review.yml": "1d3b4554d2a808e0e97099b85fe11aa841a657746fe429bb7077161626e1d03a",
+      ".github/workflows/qa-semgrep.yml": "1b4db409abef069ced7919378a57b282e9af3d21d0749220fce6c08d0262f748",
+      ".github/workflows/release-branch-off.yml": "6753999d01c86106804295ff6f9e3ca4b9ca054f2bf445488e2011bc99a43d07",
+      ".github/workflows/release-next-branch.yml": "5fa984fba1603436ed7f3919b68fe0f8b6f64c916560ea82505195aacb62ec76",
+      ".github/workflows/release-publish.yml": "43627cfdd00e373e53123f432d779f792bcde39c29a417d0a0f8bb5875d332eb",
+      ".github/workflows/release-tag.yml": "df5de5f77ca3850759674e6bd78e7d01182b09f57a0a4db398dc509fe48c51a2",
+      ".github/workflows/repo-stale.yml": "2bed809c666dc08bae169d69d9fa1c899cc65912530c94d6ba0bebaa516b190f",
+      ".github/workflows/translation-advice.yml": "553a1a3bb1e1ce016f8d3991dad46d7254127849130dc839ff6767f9fa98911f",
+      ".github/workflows/translation-extract-compile.yml": "c8730a5e5bbcf52740f54d29d42c7e6db88fbe58d4fb30a5a2dcab5bd0c1e22d",
+      ".nvmrc": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
+      "Cargo.lock": "30388b59ea0d6329b3361e61d67cccf53ff3dfba64ba7ce3eaddcb0923f962da",
+      "Cargo.toml": "c654de7f28c1b9dedb9a2ed4b355d1b51145ad567e41f1481ea298815446426b",
+      "Makefile": "c15087bb7893558d0a1eaf1073dbef3e2d3d576bedf2bc36f4275b76337fb38b",
+      "authentik/root/setup.py": "6b479be6d92e9a9bf2e9cb5df0c858f69cb9091b3c96eb85488a2804167bc94f",
+      "authentik/tasks/setup.py": "a5e2d64e824b6e21fd1d3bceae67f3c89ee47b4718ce0105b4cda16142f68a15",
+      "go.mod": "256b3ddec361056757fa6da047e2da20c773ce6a62f8cd14b2751f3becf496f5",
+      "go.sum": "845bc9b92215505cfa2c6d171e858b32b38069c2382b7c13acd6abf676f77ed0",
+      "internal/constants/VERSION": "c7efdd847a71c87c0ea6a2a9b04241ac3450c7197ea04472cda982095bcd00e3",
+      "lifecycle/aws/package.json": "c99073a1dca6da3446a0a5d6b8dd73e49033222a20ca985ceb0234b5a3d1ba91",
+      "lifecycle/container/Dockerfile": "8b453dfb480d1648ee3ccadd3e062f47b54813231da5e2113b5911d96edcf961",
+      "lifecycle/container/compose.yml": "a31386ebf68f81eeb56fb4bcae3bf0ea4a3248fe4e39984cb539af3b74c097a7",
+      "package.json": "6a7d45c944d31a31e2bd6bcd47fe9b285b7d9942f5483e9bb269c4a6fb6d1c1f",
+      "packages/ak-axum/Cargo.toml": "d4cb1edd7572d894232cb3bca50425e6f0c1076f49bb23e60da7a6fd57e99460",
+      "packages/ak-common/Cargo.toml": "4b8123d619d04803c651b964e25dd330ee71425a8175e73abd01bbabb696a3a3",
+      "packages/ak-guardian/pyproject.toml": "634062ac62c2a077f34400c7a9ea8910227e3046dd9ddeca50d085f657004651",
+      "packages/client-go/Makefile": "9076cb9063714138b90994f9e4e51d26e9fb0564767a173910a469b9189ebedd",
+      "packages/client-go/compose.yml": "9958a6cb1c66332a7fd8e16d4f5a26087041615158e72e46c4599b2db70841d9",
+      "packages/client-rust/Cargo.toml": "f237ca335604ccc04c305809def24049f40eeed731e28d0778e48304351e8ec7",
+      "packages/client-rust/Makefile": "f53c249c21bf0603366f5e62519967e24ed077c864445eeb51981c9943dbe7bb",
+      "packages/client-rust/compose.yml": "9958a6cb1c66332a7fd8e16d4f5a26087041615158e72e46c4599b2db70841d9",
+      "packages/client-ts/Makefile": "4a466d7a3984bfcf0fef74bec435d3514884cb85346e5f64b5a80b8cb98e7187",
+      "packages/client-ts/compose.yml": "bd27b7ef40ec69d1ced7ceb58704fd28dff1266f92e9863a34ae58a755f7bbc1",
+      "packages/client-ts/package.json": "267cb5db4590e5fde9ad7d556a3fa4e1902694835d5449c6b1bc23040aec47b2",
+      "packages/django-channels-postgres/pyproject.toml": "3935379481ce2403ed69f52e61dca193ad6974d41381f3f05f4ad9517928b464",
+      "packages/django-dramatiq-postgres/django_dramatiq_postgres/setup.py": "a7268b66205572ceeab4e15f744e1593d40223ff1612225561a722526f272e78",
+      "packages/django-dramatiq-postgres/pyproject.toml": "f7cf00254f78b26a04c6ae739c9f9e68b9b1c083a42afac7e3fa00cc614c57a5",
+      "packages/django-postgres-cache/pyproject.toml": "33a4ed2e9940075fc87cd74d661eda755d246db052dbfbb6557e81101f77b0e8",
+      "packages/docusaurus-config/package.json": "33c1f00dc419fac733fce4ee0a5a57606608b21f2534b29bcb685fb8984aeadb",
+      "packages/esbuild-plugin-live-reload/package.json": "b3ebc4cf0515f98a50f384edca6b260501225006b90c3eac290971c0c781ec47",
+      "packages/eslint-config/package.json": "0d2a62172d976a39b789dcc2deb67a63fbc67aeddae205bf1c1479ab77b38861",
+      "packages/geo/package.json": "8eea8afe06b174d7f616a50f9bda3f6c5c603d04f789bd37f32344fab0fb9823",
+      "packages/logger-js/package.json": "e7888ccc66b335a0146c168d23b8f7fb68c937dde5dbe75239a112278235eabf",
+      "packages/prettier-config/package.json": "1928056566104788b7831597eda1830410d6fcd84ac13471037ec8c3b11b6eaa",
+      "packages/tsconfig/package.json": "8bde6277d6485f3b371f53a781d36fb54e673cc7ced360f97b1b0c703d2a957f",
+      "pnpm-lock.yaml": "bd57b0cd213ca3408f8dc58a759f0e400f25c95d892576050262502a1890291f",
+      "pyproject.toml": "150255c56b82d3ea9612b5ff2b1e8886fb44076c8067f0a9b3947b1b6c0ad237",
+      "scripts/compose.yml": "ce70d42c98f19d9535753beb3ccfe00e71669b8e517fb186d4251c02c7f7580f",
+      "tests/e2e/compose.yml": "8629735c11ab9631dd86dbd65b18ac1f0002f2c5519973ecbf1ef84541e69c5b",
+      "tests/openid_conformance/compose.yml": "a413455474af970eb40654cea4c1f3c476638b8e260d74208403b547c0444f42",
+      "uv.lock": "e8d06f97baa2d51c25548a74d823482b30dbed07aecbc85dee0d6aed2f498483",
+      "web/package.json": "a7f23296ffb1962ca02f7ace061b1c6cb1ae7f7bdf20760ce2c4500c16b809f9",
+      "web/packages/core/package.json": "41578a3697f38419b51f62047ffebdbbff5d847ce084dd785314a8ec27f399bd",
+      "web/packages/formdata-polyfill/package.json": "f9bfd8c1661f870c8e02f7c6b860d20ab7f11aed2b3f37962e27398dfaefe371",
+      "web/packages/lex/package.json": "b7e155c9e5d678f72a0293e7cb17a4f3a6ff9ee1d0027d37cb7957d3620623d3",
+      "web/packages/node-domexception/package.json": "16450d8565b0096e6e2b1d77722bdcf4e625a56eface925eaba94ebee22c138e",
+      "web/packages/sfe/package.json": "d03faa35c97413e3b7c23e15a8b5375c60eb09d348aff4179c5a1e485bc6baa1",
+      "web/pnpm-lock.yaml": "102af307feeedc777a0e687d7e23ec8800fa0abb7e0ef5ac5938cb9dac0a9190",
+      "website/Dockerfile": "024cb003615726ce15f6900b8be43d397623c5d1641bcedc82d3a8ba721bb5e9",
+      "website/api/package.json": "8b52dc80c048d89cc083b338f1c634cde3cc1079b284d59b43d8421b512d235d",
+      "website/docs/package.json": "76636ab4b48e4252ea7f3108d44c3ce4fe7ac7f5c025a648582e3c68a20c102e",
+      "website/docsmg.env": "31cb8f25bdfbf62fa21605a153803bf7a33655d32555651dff96c6ec25babba7",
+      "website/docusaurus-theme/package.json": "0ea05df3df18faeb62ad61a1f66312026fbe33e33cb594967ab3fd41a88ac94e",
+      "website/integrations/package.json": "5e3053e4289cb5950b3cf71ff2ee92c29f6df552bf9194808053b3f614d6f37a",
+      "website/package.json": "548608802f2025363a5515239fef1183c6f295283bbb4274d1bc653e1d2703f4",
+      "website/pnpm-lock.yaml": "9ee6c26ef508f7a01b7605501850a330d9bdfc00bb6dedff1b3f1705976ef6bc",
+      "website/scripts/docsmg/Cargo.toml": "79284c0c795e17e8795bee890891cad435cd82c5ec66b3f07ed16672d9660e8e",
+      "website/vendored/detect-package-manager/package.json": "3c4a8f31c17fb8308c00de2c0edb59528885c263cbbcdde45af365d192eceb3e"
+    },
+    "settings": [
+      "AK_API_BASE_PATH",
+      "AK_APPLIANCE",
+      "AK_BUNDLER",
+      "AK_DOCS_RELEASE_NOTES_URL",
+      "AK_DOCS_URL",
+      "AK_DOCUSAURUS_ENV",
+      "AK_FIX_LEGACY_IMPORTS",
+      "AK_KEEP_UNUSED_IMPORTS",
+      "AK_LOG_LEVEL",
+      "AK_TEST_RUNNER_PAGE_URL",
+      "AK_VERSION",
+      "API_REFERENCE_ORIGIN",
+      "AUTHENTIK_BOOTSTRAP_PASSWORD",
+      "AUTHENTIK_BOOTSTRAP_PASSWORD_HASH",
+      "AUTHENTIK_BOOTSTRAP_TOKEN",
+      "AUTHENTIK_DEBUG",
+      "AUTHENTIK_ENV",
+      "AUTHENTIK_HEXWORLD_GLYPHS",
+      "AUTHENTIK_HEXWORLD_SOURCE",
+      "AUTHENTIK_HOST",
+      "AUTHENTIK_HOST_BROWSER",
+      "AUTHENTIK_IMAGE",
+      "AUTHENTIK_INSECURE",
+      "AUTHENTIK_LOG_LEVEL",
+      "AUTHENTIK_POSTGRESQL__",
+      "AUTHENTIK_POSTGRESQL__PASSWORD",
+      "AUTHENTIK_PYROSCOPE_HOST",
+      "AUTHENTIK_SECRET_KEY",
+      "AUTHENTIK_STORAGE__BACKEND",
+      "AUTHENTIK_STORAGE__FILE__PATH",
+      "AUTHENTIK_STORAGE__MEDIA__BACKEND",
+      "AUTHENTIK_STORAGE__MEDIA__FILE__PATH",
+      "AUTHENTIK_STORAGE__REPORTS__BACKEND",
+      "AUTHENTIK_STORAGE__REPORTS__FILE__PATH",
+      "AUTHENTIK_TAG",
+      "AUTHENTIK_TEST_VAR",
+      "AUTHENTIK_TOKEN",
+      "BRANCH",
+      "CARGO_MANIFEST_DIR",
+      "CARGO_PKG_VERSION",
+      "CI",
+      "CI_RUN_ID",
+      "CI_TEST_SEED",
+      "CI_TOTAL_RUNS",
+      "COMPOSE_PORT_HTTP",
+      "COMPOSE_PORT_HTTPS",
+      "COMPOSE_PROJECT_NAME",
+      "CONN_HEALTH_CHECKS",
+      "CONN_MAX_AGE",
+      "CONN_OPTIONS",
+      "CONTAINER_IMAGE_BASE",
+      "CONTEXT",
+      "CURRENT_RELEASE_ORIGIN",
+      "DEBUG",
+      "DEFAULT_SCHEMA",
+      "DEPLOY_PRIME_URL",
+      "DISABLE_EMBEDDED_OUTPOST",
+      "DISABLE_SERVER_SIDE_CURSORS",
+      "DISCOVER",
+      "DJANGO_SETTINGS_MODULE",
+      "ENABLED",
+      "ENVIRONMENT",
+      "ESBUILD_WATCHER_URL",
+      "GIT_BUILD_HASH",
+      "HOST",
+      "HTTP",
+      "HTTPS",
+      "HTTP_HEADERS",
+      "INIT_CWD",
+      "KRB5_CONFIG",
+      "LDAP",
+      "LDAPS",
+      "LOCAL_IP",
+      "METRICS",
+      "NAME",
+      "NODE_ENV",
+      "NO_COLOR",
+      "NO_PROXY",
+      "PAGE_SIZE",
+      "PASSWORD",
+      "PATH",
+      "PGGSSENCMODE",
+      "PORT",
+      "PRE_RELEASE_ORIGIN",
+      "RADIUS",
+      "RETRIES",
+      "SAMPLE_RATE",
+      "SEND_PII",
+      "SENTRY_DSN",
+      "SIMPLESAMLPHP_SP_ASSERTION_CONSUMER_SERVICE",
+      "SIMPLESAMLPHP_SP_ENTITY_ID",
+      "SIMPLESAMLPHP_SP_NAME_ID_ATTRIBUTE",
+      "SIMPLESAMLPHP_SP_NAME_ID_FORMAT",
+      "SIMPLESAMLPHP_SP_SIGN_ASSERTION",
+      "SIMPLESAMLPHP_SP_SINGLE_LOGOUT_SERVICE",
+      "SSLCERT",
+      "SSLKEY",
+      "SSLMODE",
+      "SSLROOTCERT",
+      "TIMEOUT_HTTP_IDLE",
+      "TIMEOUT_HTTP_READ",
+      "TIMEOUT_HTTP_READ_HEADER",
+      "TIMEOUT_HTTP_WRITE",
+      "TRUSTED_PROXY_CIDRS",
+      "USER",
+      "WORKSPACE_DIR",
+      "dramatiq_prom_host",
+      "dramatiq_prom_port",
+      "foo",
+      "no_proxy",
+      "npm_config_registry"
+    ],
+    "settings_classes": []
+  },
+  "source": {
+    "url": "https://github.com/goauthentik/authentik/archive/refs/tags/version/2026.8.7.tar.gz",
+    "ref": ""
+  }
+}
